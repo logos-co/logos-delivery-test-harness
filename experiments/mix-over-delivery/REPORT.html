@@ -68,10 +68,10 @@ footer .l{font-family:var(--head);color:#fff;font-size:1.1rem}
   <div class="lambda">λ Logos</div>
   <h1>Mix over Delivery</h1>
   <p class="lead">What logos-delivery does today, what the open reachability PR stack changes, what issue&nbsp;183 asks for, and what four hour-long harness runs on a 46-node network measured.</p>
-  <p class="meta">2026-11-15, section 05 added 2026-11-16, run 6 the same day · logos-delivery master <code>39b5f4ee9</code> · PR stack tip #4647 <code>69f3ff21</code> · harness branch <code>feat/rln-lez</code> · all runs on one Apple-silicon host (Docker VM: 10 CPUs, 12.6&nbsp;GB)</p>
+  <p class="meta">2026-11-15, section 05 added 2026-11-16, run 6 the same day, section 05b added 2026-11-21 · logos-delivery master <code>39b5f4ee9</code> · PR stack tip #4647 <code>69f3ff21</code> · harness branch <code>feat/rln-lez</code> · all runs on one Apple-silicon host (Docker VM: 10 CPUs, 12.6&nbsp;GB)</p>
   <nav>
     <a href="#s1">01 Summary</a><a href="#s2">02 Current state</a><a href="#s3">03 Issue 183</a>
-    <a href="#s4">04 Feature matrix</a><a href="#s4b">05 After the stack</a><a href="#s5">06 Harness</a><a href="#s6">07 The four cases</a><a href="#s7">08 Limits</a>
+    <a href="#s4">04 Feature matrix</a><a href="#s4b">05 After the stack</a><a href="#s4c">05b Matrix now</a><a href="#s5">06 Harness</a><a href="#s6">07 The four cases</a><a href="#s7">08 Limits</a>
   </nav>
 </div>
 </header>
@@ -182,7 +182,7 @@ footer .l{font-family:var(--head);color:#fff;font-size:1.1rem}
 <section id="s4" class="dark">
 <div class="wrap">
   <div class="num">04</div><h2>Feature matrix and deviations</h2>
-  <div class="note"><b>The stack column is obsolete.</b> <a href="#s4b">Section 05</a> has the same items against what replaces it.</div>
+  <div class="note"><b>The stack column is obsolete.</b> <a href="#s4b">Section 05</a> has the same items against what replaces it. <a href="#s4c">Section 05b</a> has the current matrix (2026-11-21), on the issue's new item numbers.</div>
   <p>Master cells come from reading the code at <code>39b5f4ee9</code>. Stack cells come from the PR descriptions, not their diffs, unless a harness measurement is named.</p>
 
   <div class="tw"><table>
@@ -295,6 +295,60 @@ footer .l{font-family:var(--head);color:#fff;font-size:1.1rem}
     <li><b>The exit-node miss is here, as on master.</b> No message reached every receiver: each one is missing at exactly one node, its exit. This is the fault of runs 2 and 5. #4729 does not carry the #4647 stack that removed it, so the FAIL verdict is about master and not about the address policy or the plugin.</li>
     <li><b>Batches cut the coordination traffic by about 70%.</b> The nodes received 79,699 coordination messages against 263,750 in run 4b, and the host carried the network at 3.0 cores on average against 4.3. No node rejected a coordination payload in the 8-node smoke before the run.</li>
     <li><b>Load and latency grew during the run.</b> The host load per quarter of the run was 2.1, 2.6, 3.2 and 3.9 cores, and the p50 of send → propagated went from about 1.45 s to 1.97 s over the last 20 minutes. The cause is not established.</li>
+  </ul>
+</div>
+</section>
+
+<section id="s4c" class="dark">
+<div class="wrap">
+  <div class="num">05b</div><h2>Feature matrix, refreshed 2026-11-21</h2>
+  <p>Issue 183 renumbered its work items on 2026-11-18 (0 to 8). This section holds them against what exists now. Nothing from this work is on logos-delivery master: every delivery PR below is a draft.</p>
+  <p>Checked on 2026-11-21: PR states, heads and pins, and the master and stack cells of items 3, 4, 7 and 8 (read from the code). The stack cells of items 0, 1, 2 and 6 come from the work on those PRs and from the named runs. The module cells rest on the titles of #196 and #197 and on what the harness configures, not on their diffs. Whether an Edge node on the stack publishes its mix key was not checked.</p>
+
+  <h3>Versions compared</h3>
+  <div class="tw"><table>
+    <tr><th>Component</th><th>master</th><th>In flight</th></tr>
+    <tr><td>logos-delivery</td><td><code>546debf79</code>; pins mix library <code>3f256aa03</code>, spam plugin <code>7b5c7cfaf</code></td><td>Draft stack #4729 → #4801 → #4802 → #4806 → #4812, tip <code>aa66ac41e</code>; pins mix library <code>a748a8ecf</code>, spam plugin <code>538e3e424</code> (head of its open #32)</td></tr>
+    <tr><td>logos-delivery-module</td><td>v0.4.0-rc.1, pins logos-delivery <code>546debf</code></td><td>Drafts #196 → #197, tip <code>177c0202</code></td></tr>
+    <tr><td>nim-libp2p-mix</td><td><code>c4ea3f72a</code>; #82, #85, #86, #87, #90 and #91 merged</td><td>Open #97 (rotation settings), #96, #95 (nim-libp2p 2.5), #80</td></tr>
+    <tr><td>mix-rln-spam-protection-plugin</td><td><code>7b5c7cfaf</code> (2026-10-09)</td><td>Open #32 (one coordination batch per Mix epoch), #33 (nim-libp2p 2.5)</td></tr>
+  </table></div>
+
+  <h3>Issue 183 items</h3>
+  <div class="tw"><table>
+    <tr><th>#</th><th>Item</th><th>Delivery master</th><th>Delivery stack</th><th>Module</th><th>Mix library</th><th>Spam plugin</th><th>State</th><th>Measured</th></tr>
+    <tr><td>0</td><td>Mix key rotation, on by default</td><td>None</td><td>#4812: opt-in <code>mix-key-rotation</code>, off by default</td><td>The option is set through the node config</td><td>#91 merged; #97 open</td><td>—</td><td><span class="tag part">works, not default</span></td><td>Run 10: 5 rotations, 3 key expiries, 6,800 / 6,800 delivered</td></tr>
+    <tr><td>1</td><td>Mix key in Delivery's record</td><td>Separate mix advert</td><td>#4801; in #4812 only the newest record sets or removes a key, and a mix node holds its first advert for its Mix RLN membership</td><td>—</td><td>—</td><td>—</td><td><span class="tag ok">done in drafts</span></td><td>Runs 9h, 10-smoke-e, 10</td></tr>
+    <tr><td>2</td><td>Batched coordination in Core</td><td>One metadata frame per verified proof</td><td>Pins the plugin at its #32</td><td>—</td><td>—</td><td>#32 open, not merged</td><td><span class="tag part">waits for plugin #32</span></td><td>Run 7: about 70% fewer coordination messages</td></tr>
+    <tr><td>3</td><td>Cover traffic in Core</td><td>None</td><td>None</td><td>—</td><td>The cover type exists; the host has to pass it</td><td>—</td><td><span class="tag miss">missing</span></td><td>Not run</td></tr>
+    <tr><td>4</td><td>Advertise only from reachable Core nodes</td><td>Every mix node advertises</td><td>No AutoNAT condition; Rendezvous still on by default in Core (<code>modes.nim:43</code>)</td><td>—</td><td>#85 keeps nodes without a usable address off paths</td><td>—</td><td><span class="tag miss">missing</span></td><td>The harness turns Rendezvous off in the node config</td></tr>
+    <tr><td>5</td><td>No Mix coordination in Edge</td><td>Mix RLN needs Relay RLN</td><td>Not changed</td><td>#197: Mix RLN exactly for a node that runs Mix</td><td>—</td><td>Issue #31 open: adapter without a coordination publisher</td><td><span class="tag miss">missing</span></td><td>Run 10 used Core senders because of this</td></tr>
+    <tr><td>6</td><td>Memberships and readiness</td><td>One registry; nothing checks the Mix membership</td><td>#4806: mix depends on the node's Mix RLN membership</td><td>#196: two registries, allocator, presets</td><td>—</td><td>—</td><td><span class="tag part">no readiness report</span></td><td>Run 10: 60 memberships (32 Relay, 28 Mix) from the allocator</td></tr>
+    <tr><td>7</td><td><code>mode</code> decides Mix; default <code>Preferred</code></td><td>Default <code>None</code> (<code>logos_delivery_conf.nim:30</code>)</td><td>Same</td><td>#196 names modes and presets</td><td>—</td><td>—</td><td><span class="tag miss">missing in delivery</span></td><td>The harness sets <code>anonymityLevel</code> itself</td></tr>
+    <tr><td>8</td><td>Drop the Mix API (optional for testnet v0.4)</td><td><code>mix_api.nim</code> present</td><td>Present</td><td>Issue #194 open</td><td>—</td><td>—</td><td><span class="tag miss">missing</span></td><td>—</td></tr>
+  </table></div>
+
+  <h3>Outside the issue's list</h3>
+  <div class="tw"><table>
+    <tr><th>Topic</th><th>State</th><th>Evidence</th></tr>
+    <tr><td>Exit-node miss: the exit gets no <code>messageReceived</code> for the message</td><td>Fixed in draft #4802</td><td>Run 10: every message reached every node, exits included</td></tr>
+    <tr><td>Mix paths only through public or relayed addresses</td><td>Draft #4729; mix library #85 merged</td><td>A private network needs <code>mix-allow-all-addresses</code></td></tr>
+    <tr><td>Dead first hop skipped, pending sends ended, unused slots refunded</td><td>Merged in the mix library (#82, #86, #87); in delivery only through the stack's pin</td><td>Not measured on its own</td></tr>
+    <tr><td>A retry of an already delivered send reports an error</td><td>Open</td><td>Run 10: 3 of 6,800; cause inferred, not seen</td></tr>
+    <tr><td>Send outcome "unconfirmed" and the <code>anonymous</code> field</td><td>Only on the fork (PRs 403, 405, 406)</td><td>Run 5</td></tr>
+    <tr><td>Reply address for an Edge sender behind NAT</td><td>Open, planned for testnet v0.5 (logos-delivery#4691, #4694)</td><td>Not run</td></tr>
+    <tr><td>Registrar wait when a node advertises again</td><td>Open, in nim-libp2p</td><td>Run 10: up to 15 to 16 min after a rotation (inferred from when senders learned the key)</td></tr>
+    <tr><td>Separate Relay and Mix registries</td><td>Module #196 with delivery #4806</td><td>Runs 9 and 10</td></tr>
+  </table></div>
+
+  <h3 id="run10">Run 10: 5 h 10 min with key rotation</h3>
+  <p>Manifest <code>manifests/mixnet-34-run10-keyrotation-5h.json</code>, image <code>logos-sim:run10-long-rln</code>: 20 mix nodes, 8 Core senders that also mix, 4 receivers, Rendezvous off, <code>Required</code>, two RLN registries with every membership from the allocator.</p>
+  <ul>
+    <li><b>All 6,800 messages reached all receivers</b>, in every 10-minute window. Send → propagated p50 / p90 / p99 was 1,447 / 1,971 / 2,720 ms.</li>
+    <li><b>The harness verdict is FAIL</b> because 3 sends ended in <code>RLN validation failed</code>. Each was a retry of a message that had already been delivered.</li>
+    <li><b>Rotation held.</b> Every node rotated every 60 min and destroyed each old key 105 min after its rotation. No expired-key, small-pool or decrypt error appeared, and each sender's pool stayed at 27.</li>
+    <li><b>All 28 mixing nodes served as exits</b>: 185 / 240 / 302 messages min / median / max per node.</li>
+    <li><b>Memory grew from 4.35 to a peak of 9.2&nbsp;GiB.</b> The LEZ sequencer grew by about 400&nbsp;MiB per hour.</li>
   </ul>
 </div>
 </section>
