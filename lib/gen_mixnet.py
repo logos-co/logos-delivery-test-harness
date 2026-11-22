@@ -33,6 +33,13 @@ pool (MIXNODES) and sends from the start, without waiting for discovery.
   --allocator-funding N      what the rln-allocator's payer is funded with (with --base)
   --spread                   network.spread: mix nodes and members get the addresses
                              with the shortest shared prefixes (manifest.spread_addresses)
+  --edge-senders N           (with --base) N of the --senders run in Edge mode, in a
+                             group "senders-edge"; the rest stay Core, "senders-core"
+  --edge-receivers N         (with --base) the same split for --receivers; an Edge
+                             receiver subscribes through Filter and holds no RLN membership
+  --sd-only                  (with --base) every module node on its *-sd.json.tpl
+                             config: Kademlia service discovery is the only discovery
+                             (no discv5, peer exchange, Rendezvous or DNS discovery)
 """
 import argparse
 import copy
@@ -61,6 +68,47 @@ def mix_ips(a, network, boot):
         return manifest.spread_addresses(ipaddress.ip_network(network["subnet"]), a.mix,
                                          {ipaddress.ip_address(boot["ip"])})
     return [f"10.{i * 9 % 250 + 1}.{i}.20" for i in range(1, a.mix + 1)]
+
+
+SD_ONLY = {
+    # Core configs and their service-discovery-only copies. The Edge configs
+    # below are service-discovery-only already.
+    "mixnode.json.tpl": "mixnode-sd.json.tpl",
+    "member-mix-static.json.tpl": "member-mix-static-sd.json.tpl",
+    "member.json.tpl": "member-core-sd.json.tpl",
+}
+
+
+def edge_receiver(g):
+    """An Edge receiver: Filter from a Core service node, no relay, so no RLN."""
+    g["config"] = "member-edge-sd.json.tpl"
+    for k in ("RLN", "RLN_MEMBERSHIP_TIMEOUT"):
+        g["env"].pop(k, None)
+
+
+def edge_sender(g):
+    """An Edge sender: sends through Mix with its own Relay proof and Mix
+    membership; it advertises no mix key, so it holds no key to rotate."""
+    g["config"] = "member-edge-mix-sd.json.tpl"
+    g["env"].pop("MIX_KEY_ROTATION", None)
+
+
+def split_edge(g, edge, make_edge):
+    """`g` as is with no Edge nodes, else a "-core" and an "-edge" group."""
+    if not edge:
+        return [g]
+    if edge > g["count"]:
+        sys.exit(f"{g['name']}: {edge} Edge nodes of {g['count']}")
+    groups = []
+    if g["count"] > edge:
+        core = copy.deepcopy(g)
+        core.update(name=g["name"] + "-core", count=g["count"] - edge)
+        groups.append(core)
+    e = copy.deepcopy(g)
+    e.update(name=g["name"] + "-edge", count=edge)
+    make_edge(e)
+    groups.append(e)
+    return groups
 
 
 def from_base(a):
@@ -92,7 +140,12 @@ def from_base(a):
     send["count"] = a.senders
     send["env"].update(SEND_COUNT=str(a.count), SEND_INTERVAL=str(a.interval),
                        SEND_AFTER=str(a.send_after))
-    out_groups += [recv, send]
+    out_groups += split_edge(recv, a.edge_receivers, edge_receiver) + \
+        split_edge(send, a.edge_senders, edge_sender)
+    if a.sd_only:
+        for g in out_groups:
+            if g.get("kind") == "delivery-module":
+                g["config"] = SD_ONLY.get(g["config"], g["config"])
     for g in groups:
         if g.get("kind") == "rln-allocator":
             g = copy.deepcopy(g)
@@ -137,6 +190,9 @@ def main():
     ap.add_argument("--base")
     ap.add_argument("--allocator-funding", type=int)
     ap.add_argument("--spread", action="store_true")
+    ap.add_argument("--edge-senders", type=int, default=0)
+    ap.add_argument("--edge-receivers", type=int, default=0)
+    ap.add_argument("--sd-only", action="store_true")
     a = ap.parse_args()
     if a.base:
         return from_base(a)

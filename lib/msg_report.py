@@ -43,6 +43,34 @@ def expectations(d):
         return {}
 
 
+def group_matrix(d, sends, received):
+    """With more than one sender or receiver group (such as a Core and an Edge
+    half), the share of messages each receiver group got from each sender group.
+    Receiver groups are the member groups named "receivers*"."""
+    try:
+        with open(os.path.join(d, "plan.json")) as f:
+            plan = json.load(f)
+    except (OSError, ValueError):
+        return
+    group = {s: g["name"] for g in plan for s in g["services"]}
+    send_groups = sorted({group.get(s[0], "?") for s in sends})
+    recv_groups = sorted({group[r] for r in received
+                          if group.get(r, "").startswith("receivers")})
+    if len(send_groups) < 2 and len(recv_groups) < 2:
+        return
+    print("  reached, by sender group (rows) and receiver group (columns): "
+          "receptions / (messages x receivers)")
+    for sg in send_groups:
+        cells = []
+        for rg in recv_groups:
+            rs = [r for r in received if group.get(r) == rg]
+            ss = [s for s in sends if group.get(s[0]) == sg]
+            got = sum(s[1] in received[r] for s in ss for r in rs if r != s[0])
+            want = sum(1 for s in ss for r in rs if r != s[0])
+            cells.append(f"{rg} {got}/{want} ({100 * got / want:.2f}%)" if want else f"{rg} -")
+        print(f"    {sg}: " + "; ".join(cells))
+
+
 def lines(path):
     with open(path, errors="replace") as f:
         for line in f:
@@ -358,6 +386,8 @@ def main(d):
         for s, c in sorted(per.items()):
             print(f"  sender {s}: {c['messages']} messages, messageSent {c['sent']}, "
                   f"messageError {c['error']}, reached all receivers {c['delivered']}")
+
+    group_matrix(d, sends, received)
 
     for payload, reply in ((s[1], s[4]) for s in refused):
         print(f"REFUSED {payload[:24]}: {reply}")
