@@ -1,14 +1,16 @@
 {
   "_comment": [
-    "generated: lib/gen_mixnet.py --base experiments/mix-over-delivery/manifests/mixnet-34-run10-keyrotation-5h.json --mix 20 --senders 8 --receivers 4 --edge-senders 4 --edge-receivers 2 --sd-only --count 850 --interval 20 --send-after 1200 --image logos-sim:run11-edge-half --duration 18600 --allocator-funding 1000000000000 --spread",
+    "generated: lib/gen_mixnet.py --base experiments/mix-over-delivery/manifests/mixnet-34-run10-keyrotation-5h.json --mix 20 --senders 8 --receivers 4 --edge-senders 4 --edge-receivers 2 --sd-only --count 456 --interval 20 --send-after 1200 --image logos-sim:run11-edge-half-3h --duration 10800 --allocator-funding 1000000000000 --spread",
     "Run 11: run 10's network size, timing, key rotation, RLN (two registries, allocator) and spread, with half the senders and half the receivers in Edge mode.",
+    "Duration 10800 s (3 h) from T0, cut from run 10's 18600 s to cover two key rotations: nodes start at about T0+1-3 min, keys rotate at 60 and 120 min after start (U = 1 h), and the first key is destroyed at 165 min (U + G, G = 105 min), about T0+166-168 min. The third rotation, 180 min after start, falls after the end (earliest T0+181 min). The second key's destruction (225 min) is not covered.",
+    "Senders start 1200 s after subscribing (about T0+21-23 min); 456 sends at 20 s each end about T0+173-175 min, 5 minutes before the end, so traffic runs through both rotations and the first key's destruction.",
     "senders-core 4 (Core, Required, they mix too) and senders-edge 4 (Edge, Required, own Relay and Mix memberships, no mix key advertised); receivers-core 2 (Core, relay, mix off) and receivers-edge 2 (Edge, Filter subscription to a Core service node found by service discovery, no RLN).",
     "Mix pool: 20 mix nodes + 4 Core senders = 24 (run 10: 28). Registrations: 20x2 + 8x2 + 2 = 58.",
     "Discovery: Kademlia service discovery only on every delivery node (*-sd.json.tpl: discv5, peer exchange, Rendezvous and DNS discovery off). Edge senders learn the Mix pool and the lightpush exits from delivery records; Edge receivers their Filter node.",
     "COLLECT_LOGS=all HARNESS_MANIFEST=<this file> ./harness.sh run \"\" out/collect/run11-edge-half"
   ],
-  "image": "logos-sim:run11-edge-half",
-  "duration": 18600,
+  "image": "logos-sim:run11-edge-half-3h",
+  "duration": 10800,
   "module": {
     "_comment": "logos-delivery-module#201 (branch fix/mix-on-by-default) at its tip, stacked on #197 and #196: Mix follows the library defaults.",
     "flake": "git+https://github.com/logos-co/logos-delivery-module",
@@ -29,8 +31,8 @@
       "rev": "665ac28bc77f45e3c610f40fef975a12609de531"
     },
     "logos-delivery": {
-      "_comment": "mix/mode-decides-mix (logos-delivery#4821) at its tip: on #4820 (Mix key only from reachable Core) and #4819 (Edge without Mix coordination), on #4812 (key rotation); includes the one-window deadline for a Preferred task that never tried Mix.",
-      "rev": "6f4223ea019b5aa3f8ce62d9ffd3f69606840292",
+      "_comment": "discovery/record-fills-peer-store (logos-delivery#4826) at its tip, on mix/mode-decides-mix (#4821) rebased onto master 546debf79: a peer known only from its delivery record carries the record's codecs and shards, so an Edge node finds Lightpush and Filter service peers. On #4820 (Mix key only from reachable Core), #4819 (Edge without Mix coordination) and #4812 (key rotation).",
+      "rev": "111fbed67af23cb4e8f9d970f56bfe5735763e0c",
       "flake": "git+https://github.com/logos-messaging/logos-delivery"
     }
   },
@@ -540,7 +542,7 @@
       "env": {
         "LOOKUP_INTERVAL": "15",
         "ANONYMITY_LEVEL": "Required",
-        "SEND_COUNT": "850",
+        "SEND_COUNT": "456",
         "SEND_INTERVAL": "20",
         "SEND_AFTER": "1200",
         "MIX_ALLOW_ALL": "1",
@@ -565,7 +567,7 @@
       "env": {
         "LOOKUP_INTERVAL": "15",
         "ANONYMITY_LEVEL": "Required",
-        "SEND_COUNT": "850",
+        "SEND_COUNT": "456",
         "SEND_INTERVAL": "20",
         "SEND_AFTER": "1200",
         "MIX_ALLOW_ALL": "1",
