@@ -12,5 +12,5 @@
   "dns-discovery": false,
   "tcp-port": @TCP_PORT@,
   "nat": "extip:@IP@",
-  "log-level": "DEBUG"
+  "log-level": "@LOG_LEVEL@"
 }

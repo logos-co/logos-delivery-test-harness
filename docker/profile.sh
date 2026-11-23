@@ -94,7 +94,7 @@ sed -e "s|@IP@|$IP|g" -e "s|@BOOTSTRAPS@|$bootstraps|g" -e "s|@LOOKUP@|$LOOKUP|g
     -e "s|@NODEKEY@|${NODEKEY:-}|g" -e "s|@MIXKEY@|${MIXKEY:-}|g" \
     -e "s|@MIXNODES@|$mixnodes|g" -e "s|@ANONYMITY@|${ANONYMITY_LEVEL:-Preferred}|g" \
     -e "s|@CLUSTER@|$CLUSTER_ID|g" -e "s|@SHARDS@|$NUM_SHARDS|g" \
-    -e "s|@TCP_PORT@|$TCP_PORT|g" \
+    -e "s|@TCP_PORT@|$TCP_PORT|g" -e "s|@LOG_LEVEL@|${LOG_LEVEL:-DEBUG}|g" \
     "$tpl" > /data/member.json
 
 # Spread simultaneous replica starts a little: N daemons loading plugins at the
