@@ -7,8 +7,10 @@ Reads what docker/entrypoint-module.sh leaves per node:
   <node>.send.jsonl  one line per send call: {"t": ns, "payload": "<node>-<n>", "reply": {...}}
   <node>.msg.jsonl   every delivery_module event the node saw
 
-A message is named by its payload. The sender's reply gives the request id its
-own messagePropagated / messageSent / messageError events carry; a receiver's
+A message is named by its payload. The sender's own messagePropagated /
+messageSent / messageError events carry the message hash, which the reply to
+send() returns (a request id before logos-delivery#4800: the events map it to
+the hash, so older collect directories still report); a receiver's
 messageReceived carries the payload back. Every node with a .msg.jsonl other
 than the sender is expected to receive every message.
 
@@ -284,9 +286,9 @@ def main(d):
     node = lambda p, suffix: os.path.basename(p)[: -len(suffix)]
     received = defaultdict(Counter)  # node -> payload -> times
     sources = Counter()
-    own = defaultdict(dict)  # sender -> request id -> {event: (ns, error)}
+    own = defaultdict(dict)  # sender -> message hash -> {event: (ns, error)}
     rx = defaultdict(dict)  # node -> payload -> local ns of the first reception
-    hashes = {}  # (sender, request id) -> message hash
+    hashes = {}  # (sender, request id or message hash) -> message hash
     for path in sorted(glob.glob(os.path.join(d, "*.msg.jsonl"))):
         n = node(path, ".msg.jsonl")
         received[n]  # a node that saw no event is still a receiver
@@ -299,20 +301,23 @@ def main(d):
                 sources[a.get("arg3")] += 1
                 if "rx" in e:
                     rx[n].setdefault(text, e["rx"])
-            elif ev in ("messagePropagated", "messageSent"):
-                own[n].setdefault(a.get("arg0"), {})[ev] = (a.get("arg2"), None)
-                hashes[(n, a.get("arg0"))] = a.get("arg1")
-            elif ev == "messageError":
-                own[n].setdefault(a.get("arg0"), {})[ev] = (a.get("arg3"), a.get("arg2"))
-                hashes[(n, a.get("arg0"))] = a.get("arg1")
+            elif ev in ("messagePropagated", "messageSent", "messageError"):
+                h = a.get("arg1")
+                own[n].setdefault(h, {})[ev] = (
+                    (a.get("arg3"), a.get("arg2")) if ev == "messageError"
+                    else (a.get("arg2"), None))
+                hashes[(n, h)] = h
+                if a.get("arg0"):
+                    hashes[(n, a.get("arg0"))] = h
 
-    sends = []  # (sender, payload, t, request id or None, refusal)
+    sends = []  # (sender, payload, t, message hash or None, refusal)
     for path in sorted(glob.glob(os.path.join(d, "*.send.jsonl"))):
         n = node(path, ".send.jsonl")
         for s in lines(path):
             res = s.get("reply", {}).get("result") or {}
             ok = isinstance(res, dict) and res.get("success")
-            sends.append((n, s["payload"], s["t"], res.get("value") if ok else None,
+            v = res.get("value") if ok else None
+            sends.append((n, s["payload"], s["t"], hashes.get((n, v), v),
                           None if ok else json.dumps(s.get("reply"))[:200]))
     if not sends:
         print("no sends recorded (no *.send.jsonl): nothing to report")
