@@ -69,6 +69,7 @@ RESERVED_IPS = {
 }
 LEZ_SEQUENCER_IP = "10.0.0.13"
 LEZ_SEQUENCER_PORT = 3040
+LEZ_SEQUENCER_METRICS_PORT = 9000  # its ops server: /metrics, --metrics-listen-address
 
 # secp256k1, for deriving a bootstrap's peer id from its nodekey.
 _P = 2**256 - 2**32 - 977

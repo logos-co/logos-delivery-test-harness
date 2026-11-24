@@ -271,6 +271,16 @@ print(' '.join(f\"{g['name']}@{t}s\" for g in plan if not g.get('manual') for t 
     sleep 1
   done
   t0=$(cat "$out/t0")
+  # The Docker VM as a whole (every 5 s) and the macOS host (every 30 s), so a
+  # slowdown can be told apart from the host running short: out/host/.
+  local hs="$(basename "$here")-hoststats" mac
+  mkdir -p "$out/host"
+  docker rm -f "$hs" >/dev/null 2>&1 || true
+  docker run -d --rm --name "$hs" -e END=$((t0 + duration + 120)) \
+    -v "$out:/out" -v "$here/docker/hoststats.sh:/hoststats.sh:ro" \
+    debian:trixie-slim sh /hoststats.sh >/dev/null ||
+    log "warning: no Docker VM sampler"
+  "$here/lib/macstats.sh" "$out/host/mac.tsv" $((t0 + duration + 120)) "$out/abort" & mac=$!
   # CPU and memory of every container, every 30 s: out/stats.tsv.
   : > "$out/stats.tsv"
   local tick=0
@@ -281,6 +291,8 @@ print(' '.join(f\"{g['name']}@{t}s\" for g in plan if not g.get('manual') for t 
       grep "$(basename "$here")-" >> "$out/stats.tsv"
   done
   touch "$out/abort"
+  docker rm -f "$hs" >/dev/null 2>&1 || true
+  kill $mac 2>/dev/null || true
   wait $up
   rm -f "$out/abort"
   log "T0+$(($(date +%s) - t0))s -- end of run"
@@ -414,6 +426,22 @@ cmd_collect() {
   "$here/promq.sh" '{__name__=~"mix_messages_recvd_total|mix_messages_forwarded_total|mix_messages_error_total|mix_reply_timeouts_total"}' \
     > "$dir/q_mixload.json" 2>&1 || true
   cp "$out/stats.tsv" "$dir/" 2>/dev/null || true
+  cp -r "$out/host" "$dir/" 2>/dev/null || true
+  # RLN request time as the node sees it (logos_delivery_rln_request_duration_seconds,
+  # request to reply, per RLN and method) over 10-min windows, the last one ending
+  # now: p50 / p90 / p99 and the requests per outcome. And the LEZ sequencer's own
+  # metrics, per minute.
+  local q h='logos_delivery_rln_request_duration_seconds' now k range
+  now=$(date +%s); k=$((window / 600)); [ "$k" -lt 1 ] && k=1
+  range="&start=$((now - k * 600))&end=$now&step=600"
+  enc() { $PY -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
+  for q in 0.5 0.9 0.99; do
+    "$here/promq.sh" --raw "/api/v1/query_range?query=$(enc "histogram_quantile($q, sum by (le, rln, method) (rate(${h}_bucket[10m])))")$range" \
+      > "$dir/q_rln_p${q#0.}.json" 2>&1 || true
+  done
+  "$here/promq.sh" --raw "/api/v1/query_range?query=$(enc "sum by (rln, method, outcome) (increase(${h}_count[10m]))")$range" \
+    > "$dir/q_rln_count.json" 2>&1 || true
+  "$here/promq.sh" "{job=\"lez\"}[${window}s:60s]" > "$dir/q_lez.json" 2>&1 || true
   # Mix routes, from every node's log: which node was the exit of which message
   # (its lightpush request names the hash), and each try of a sender.
   # A node whose log comes back empty or with an error is asked again, and
@@ -480,6 +508,7 @@ print(' '.join(s for g in json.load(open('$out/plan.json')) if g['kind']=='deliv
       dc cp "$s:/tmp/screen.png" "$dir/$s.png" >/dev/null 2>&1
   done
   cmd_report "$dir" > "$dir/report.txt" 2>&1 || true
+  $PY "$here/lib/host_report.py" "$dir" > "$dir/host.txt" 2>&1 || true
   # Message delivery, when the manifest had a sender (SEND_COUNT in a group's env).
   ls "$dir"/*.send.jsonl >/dev/null 2>&1 &&
     { $PY "$here/lib/msg_report.py" "$dir" > "$dir/delivery.txt" 2>&1 || true; }

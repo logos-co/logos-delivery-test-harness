@@ -426,6 +426,16 @@ def generate(m, compose_path, targets_path, plan_path):
         json.dump(targets, f, indent=1)
         f.write("\n")
 
+    # The LEZ sequencer's own /metrics (its ops port), under a job of its own so
+    # the dashboards' sim-nodes counts stay the nodes'. Empty without RLN.
+    infra = [] if not rln else [{
+        "targets": [f"{manifest.LEZ_SEQUENCER_IP}:{manifest.LEZ_SEQUENCER_METRICS_PORT}"],
+        "labels": {"node": "lez-sequencer", "kind": "lez-sequencer"},
+    }]
+    with open(os.path.join(os.path.dirname(os.path.abspath(targets_path)), "prom-infra.json"), "w") as f:
+        json.dump(infra, f, indent=1)
+        f.write("\n")
+
     with open(plan_path, "w") as f:
         json.dump(plan, f, indent=2)
         f.write("\n")

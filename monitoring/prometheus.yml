@@ -24,3 +24,10 @@ scrape_configs:
         regex: ""
         target_label: module
         replacement: in-process
+
+  # The LEZ sequencer's ops server, when the manifest runs RLN
+  # (out/prom-infra.json, empty otherwise).
+  - job_name: lez
+    file_sd_configs:
+      - files: [/etc/prometheus/targets/prom-infra.json]
+        refresh_interval: 5s

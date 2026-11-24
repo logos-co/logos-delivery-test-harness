@@ -745,6 +745,9 @@ What `collect` (and so `run`) leaves in the directory:
 | `delivery.txt`, `*.send.jsonl`, `*.msg.jsonl` | the delivery report with its verdict; every send call and every delivery_module event per node |
 | `mixlog.txt`, `q_mixload.json`, `q_mixpool.json` | mix exits and tries per message; per-node mix counters; the usable pool since T0 |
 | `stats.tsv` | CPU and memory per container every 30 s (`run` only) |
+| `host/vm.tsv`, `host/mac.tsv`, `host.txt` | the Docker VM every 5 s (`docker/hoststats.sh`) and the macOS host every 30 s (`lib/macstats.sh`), `run` only; `host.txt` (`lib/host_report.py`) puts them per 10 min next to the RLN request time and the LEZ sequencer's metrics |
+| `q_rln_p5.json`, `q_rln_p9.json`, `q_rln_p99.json`, `q_rln_count.json` | `logos_delivery_rln_request_duration_seconds` per 10-min step: p50 / p90 / p99 per RLN and method, requests per outcome. Empty on a delivery without the histogram |
+| `q_lez.json` | the LEZ sequencer's own metrics (job `lez`, its ops port 9000), per minute |
 | `q_up.json`, `q_peers.json`, `q_relay.json` | Prometheus at collection |
 | `*.sd.jsonl` | sd-agent events |
 | `*.log`, `mN.png` | kept container logs; a screenshot of each demo |

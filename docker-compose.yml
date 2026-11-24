@@ -5,7 +5,8 @@ services:
     image: prom/prometheus:v3.1.0
     command:
       - --config.file=/etc/prometheus/prometheus.yml
-      - --storage.tsdb.retention.time=6h
+      # Above the longest run (5 h 10 min), so collect still finds T0.
+      - --storage.tsdb.retention.time=8h
       - --web.enable-lifecycle
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
