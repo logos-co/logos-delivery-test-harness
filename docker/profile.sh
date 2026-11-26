@@ -69,9 +69,23 @@ if [ "${RLN:-0}" = 1 ]; then
   # RLN_ALLOCATOR=1 (manifest rln.allocator): the RLN module asks the
   # allocators it finds through libp2p service discovery, at the default auth
   # vector (peer-any); the node's own payer stays unfunded.
+  # RELAY_RLN=0 (with RLN=1 and MIX_RLN=1): the preset turns Relay RLN off and
+  # keeps the Mix membership, so the node runs Mix RLN alone. MIX_RLN=0 leaves
+  # the mix registry out of the preset, so the node takes no Mix membership.
+  # Both need a delivery_module whose preset memberships are independent
+  # (logos-delivery-module#205).
+  relayrln=true; [ "${RELAY_RLN:-1}" = 1 ] || relayrln=false
   mixregistry=$rlnregistry mixpreset=""
   discover=false; [ "${RLN_ALLOCATOR:-0}" = 1 ] && discover=true
-  if [ "${RLN_MIX_REGISTRY:-0}" = 1 ]; then
+  # rln_module >= 0.18.0 finds allocators on its own libp2p node, bootstrapped
+  # from a per-network table; the local chain's network ("logos:local:...")
+  # is not in its built-in one, so without this it reports "discovery
+  # unavailable: no bootstrap peer" and falls back to the (unfunded) payer.
+  # The allocator advertises on the fleet's DHT, so its bootstraps are ours.
+  if [ "$discover" = true ] && [ -n "$bootstraps" ]; then
+    export RLN_ALLOCATOR_NETWORKS="{\"format\":\"rln-allocator-networks\",\"version\":1,\"networks\":[{\"reference\":\"local\",\"description\":\"harness fleet DHT\",\"bootstrap_peers\":[$bootstraps]}]}"
+  fi
+  if [ "${RLN_MIX_REGISTRY:-0}" = 1 ] && [ "${MIX_RLN:-0}" = 1 ]; then
     [ -s /lez/mix-registry-id ] || { log "RLN FAILED: no mix registry from lez-setup"; exit 1; }
     mixregistry=$(cat /lez/mix-registry-id)
     mixpreset=$(printf ', "mix-registry-id": "%s", "mix-metadata-topic": "%s", "allocator-discover": %s' \
@@ -79,8 +93,8 @@ if [ "${RLN:-0}" = 1 ]; then
   elif [ "$discover" = true ]; then
     mixpreset=', "allocator-discover": true'
   fi
-  printf '{"%s": {"enabled": true, "registry-id": "%s", "epoch-size-sec": %s, "max-epoch-gap": %s, "enable-validation": %s%s}}\n' \
-    "${RLN_PRESET:-}" "$rlnregistry" "${RLN_EPOCH:-10}" "${RLN_MAX_EPOCH_GAP:-3}" "$validate" "$mixpreset" \
+  printf '{"%s": {"enabled": %s, "registry-id": "%s", "epoch-size-sec": %s, "max-epoch-gap": %s, "enable-validation": %s%s}}\n' \
+    "${RLN_PRESET:-}" "$relayrln" "$rlnregistry" "${RLN_EPOCH:-10}" "${RLN_MAX_EPOCH_GAP:-3}" "$validate" "$mixpreset" \
     > "$LOGOS_DELIVERY_RLN_PRESETS"
 fi
 # MIX_RLN=1 (with RLN=1): per-hop Mix proofs from the same RLN backend,

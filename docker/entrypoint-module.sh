@@ -108,12 +108,17 @@ if [ "${RLN:-0}" = 1 ]; then
       poll "LEZ payer $payer funded" "${RLN_FUND_TIMEOUT:-300}" '^ok' '.' funded ||
         { kill $DAEMON; exit 1; }
     fi
-    poll "RLN membership active" "${RLN_MEMBERSHIP_TIMEOUT:-300}" 'state[^a-z]+active' 'state[^a-z]+failed|refused' \
-      logoscore call "$RLN_MOD" get_membership_state \
-        "$(cat /lez/registry-id)" "$RLN_IDENTIFIER" || { kill $DAEMON; exit 1; }
-    # How it was provisioned (by the allocator, or after a fallback) and what
-    # the payer holds.
-    log "RLN membership state: $(tr '\n' ' ' </tmp/poll.out | cut -c1-600)"
+    # RELAY_RLN=0: the node holds no Relay membership to wait for.
+    if [ "${RELAY_RLN:-1}" = 1 ]; then
+      poll "RLN membership active" "${RLN_MEMBERSHIP_TIMEOUT:-300}" 'state[^a-z]+active' 'state[^a-z]+failed|refused' \
+        logoscore call "$RLN_MOD" get_membership_state \
+          "$(cat /lez/registry-id)" "$RLN_IDENTIFIER" || { kill $DAEMON; exit 1; }
+      # How it was provisioned (by the allocator, or after a fallback) and what
+      # the payer holds.
+      log "RLN membership state: $(tr '\n' ' ' </tmp/poll.out | cut -c1-600)"
+    else
+      log "Relay RLN off (RELAY_RLN=0): no Relay membership"
+    fi
     log "LEZ payer balance: $(logoscore call "$LEZ_MOD" get_native_balance "" 2>&1 | tr '\n' ' ' | cut -c1-200)"
     # With a mix registry the node starts without waiting for its Mix
     # membership; this only logs when it becomes active. The identifier is the

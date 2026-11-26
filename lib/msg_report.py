@@ -302,13 +302,22 @@ def main(d):
                 if "rx" in e:
                     rx[n].setdefault(text, e["rx"])
             elif ev in ("messagePropagated", "messageSent", "messageError"):
-                h = a.get("arg1")
+                # Older delivery_module: (request id, hash, [error,] ns). Newer
+                # (logos-delivery-module#196 on): the request id is gone, so
+                # (hash, [error,] ns) -- told apart by the hash in arg0.
+                arg0 = a.get("arg0")
+                newer = isinstance(arg0, str) and arg0.startswith("0x") and len(arg0) == 66 \
+                    and not (isinstance(a.get("arg1"), str) and a["arg1"].startswith("0x"))
+                args = [a.get(f"arg{i}") for i in range(4)]
+                if newer:
+                    args = [None] + args[:3]
+                h = args[1]
                 own[n].setdefault(h, {})[ev] = (
-                    (a.get("arg3"), a.get("arg2")) if ev == "messageError"
-                    else (a.get("arg2"), None))
+                    (args[3], args[2]) if ev == "messageError"
+                    else (args[2], None))
                 hashes[(n, h)] = h
-                if a.get("arg0"):
-                    hashes[(n, a.get("arg0"))] = h
+                if args[0]:
+                    hashes[(n, args[0])] = h
 
     sends = []  # (sender, payload, t, message hash or None, refusal)
     for path in sorted(glob.glob(os.path.join(d, "*.send.jsonl"))):

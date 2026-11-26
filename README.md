@@ -528,7 +528,8 @@ deploys an RLN registry on it; without the section nothing changes. A
 | `RLN=1` | off | Relay RLN: the node validates proofs, registers a membership and attaches proofs to what it sends. |
 | `RLN_MEMBERSHIP=0` | `1` | No membership: the node validates, and its sends end in `messageError`. |
 | `RLN_VALIDATE=0` | `1` | Attach proofs without validating incoming ones. |
-| `MIX_RLN=1` | off | Per-hop Mix proofs from the same registry (needs `RLN=1` and a flat-shape profile: `mixnode.json.tpl`, `member-mix-static.json.tpl`). |
+| `MIX_RLN=1` | off | Per-hop Mix proofs from the same registry (needs `RLN=1` and a flat-shape profile: `mixnode.json.tpl`, `member-mix-static.json.tpl`). Without it the preset names no mix registry, so the node takes no Mix membership. |
+| `RELAY_RLN=0` | `1` | Mix RLN without Relay RLN (with `RLN=1`, `MIX_RLN=1`): the preset turns Relay RLN off and the node waits for no Relay membership. Needs logos-delivery-module#205. |
 
 What runs: `lez-init` mints the payer the chain funds at genesis, `lez-sequencer`
 produces blocks, `lez-setup` deploys the registry and then funds each node's LEZ

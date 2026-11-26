@@ -31,6 +31,8 @@
 #   HARNESS_MANIFEST   manifest to use          (default: ./harness.json)
 #   BUILDER_IMAGE      nix builder image        (default: nixos/nix:2.24.9)
 #   NIX_VOLUME         builder's nix store      (default: logos-harness-nix)
+#   NIX_PKG            nix the builder runs, a store path fetched into
+#                      NIX_VOLUME          (default: nix 2.31.2, see below)
 #   IMAGE              runtime image to build and run, over the manifest's
 #                      "image"                  (default: logos-sim:local)
 #   LEZ_REF            logos-execution-zone tag the RLN sequencer is built from
@@ -43,6 +45,18 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 MANIFEST=${HARNESS_MANIFEST:-$here/harness.json}
 BUILDER_IMAGE=${BUILDER_IMAGE:-nixos/nix:2.24.9}
 NIX_VOLUME=${NIX_VOLUME:-logos-harness-nix}
+# The store volume is mounted over the image's /nix, so the image's own nix is
+# hidden and the volume's (the one it was first filled from, 2.24.9) runs. That
+# nix fails to read the delivery module's lock since its rln_module inputs
+# follow nested ones (logos-delivery-module#196: "cannot find flake
+# 'flake:membership_allocation_client_module'"); 2.31.2 reads it. NIX_PKG is
+# the nixos/nix:2.31.2 image's nix, realised from cache.nixos.org into the
+# volume, rooted, and put first on PATH by nix_prefix.
+NIX_PKG=${NIX_PKG:-/nix/store/00zgs0llssjyxm7kwzd6wy6xnaqbglnm-nix-2.31.2}
+nix_prefix="mkdir -p /etc/nix
+    echo 'experimental-features = nix-command flakes' > /etc/nix/nix.conf
+    nix-store -r '$NIX_PKG' --add-root /nix/var/nix/gcroots/harness-nix --indirect >/dev/null
+    export PATH='$NIX_PKG/bin':\$PATH"
 LEZ_REF=${LEZ_REF:-v0.3.2}
 PY=${PYTHON:-python3}
 
@@ -80,8 +94,7 @@ cmd_resolve() {
   flake=$($PY -c "import manifest;print(manifest.module_flake(manifest.load('$MANIFEST')))")
   log "reading the flake lock of $flake"
   docker run --rm -v "$NIX_VOLUME:/nix" -v "$out:/out" "$BUILDER_IMAGE" sh -euc "
-    mkdir -p /etc/nix
-    echo 'experimental-features = nix-command flakes' > /etc/nix/nix.conf
+    $nix_prefix
     # --no-write-lock-file: a remote flake whose own lock is not fully pinned
     # would otherwise be updated in place, which nix cannot do and we do not want.
     nix flake metadata --json --no-write-lock-file '$flake' > /out/lock.json
@@ -96,7 +109,8 @@ cmd_build() {
   docker run --rm \
     -v "$NIX_VOLUME:/nix" \
     -v "$out:/out" \
-    "$BUILDER_IMAGE" sh -euc 'sh /out/build-inside.sh'
+    "$BUILDER_IMAGE" sh -euc "$nix_prefix
+    sh /out/build-inside.sh"
   local demo image
   image=$(image)
   demo=$($PY -c "import json;print('logos-delivery-demo' in json.load(open('$out/resolved.json'))['components'])")
