@@ -309,7 +309,10 @@ def main(d):
                 newer = isinstance(arg0, str) and arg0.startswith("0x") and len(arg0) == 66 \
                     and not (isinstance(a.get("arg1"), str) and a["arg1"].startswith("0x"))
                 args = [a.get(f"arg{i}") for i in range(4)]
-                if newer:
+                if newer and ev == "messageError":
+                    # (hash, kind, detail, ns): keep both texts as the error.
+                    args = [None, args[0], f"{args[1]}: {args[2]}", args[3]]
+                elif newer:
                     args = [None] + args[:3]
                 h = args[1]
                 own[n].setdefault(h, {})[ev] = (
