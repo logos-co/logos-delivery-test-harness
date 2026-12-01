@@ -202,13 +202,18 @@ def clock_ms():
     return int.from_bytes(bytes(shard[8:16]), "little")
 
 
-def deploy(payer):
-    """Deploy one RLN registry with a tree of its own; returns its id."""
-    out = tool("run_setup", env={
+def deploy(payer, min_rate_limit=None):
+    """Deploy one RLN registry with a tree of its own; returns its id.
+    min_rate_limit lowers the registry's lowest accepted rate (run_setup's
+    default bounds are [100, 600])."""
+    env = {
         "LEZ_RLN_PAYER": payer,
         "LEZ_RLN_TREE_ID_HEX": secrets.token_hex(32),
         "RISC0_DEV_MODE": "1",
-    })
+    }
+    if min_rate_limit is not None:
+        env["LEZ_RLN_MIN_RATE_LIMIT"] = str(min_rate_limit)
+    out = tool("run_setup", env=env)
     account = next((l.split()[-1] for l in out.splitlines() if l.startswith("Config account:")), None)
     if not account:
         sys.exit(f"[harness lez] FAILED: run_setup printed no config account:\n{out[-600:]}")
@@ -227,7 +232,10 @@ def setup():
     wait("the sequencer produced no block", lambda: rpc("getLastBlockId") >= 1, 120)
     registry = deploy(payer)
     # LEZ_MIX_REGISTRY=1: a second registry, for Mix RLN (manifest rln.mixRegistry).
-    mix_registry = deploy(payer) if os.environ.get("LEZ_MIX_REGISTRY") == "1" else None
+    # The mix registry accepts Edge's Mix rate (20, logos-delivery-module#205);
+    # LEZ_MIX_MIN_RATE_LIMIT overrides it.
+    mix_registry = (deploy(payer, os.environ.get("LEZ_MIX_MIN_RATE_LIMIT", "20"))
+                    if os.environ.get("LEZ_MIX_REGISTRY") == "1" else None)
     # The registry refuses registrations until CLOCK_50 ticked, at block 50.
     # v0.4 serves accounts in another shape, so there the block height decides.
     if V04:
