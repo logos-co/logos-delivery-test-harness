@@ -85,7 +85,13 @@ def resolve(m, lock_path, out_path):
 
     wanted = manifest.outputs(m)
     rln_names = None
-    if manifest.uses_rln(m):
+    # delivery_module 0.4.0 requires rln_module to load at all, RLN on or off
+    # (logos-delivery-module#219), so a module whose own lock has the RLN
+    # modules as inputs gets them built. The LEZ chain still comes only with
+    # an "rln" section.
+    root = nodes.get(lock.get("locks", lock).get("root", "root"), {})
+    rln_required = any(s[0] in root.get("inputs", {}) for s in manifest.RLN_MODULE_SETS)
+    if manifest.uses_rln(m) or rln_required:
         # The RLN modules, under the names this module ref's lock uses.
         rln_names = next(
             (s for s in manifest.RLN_MODULE_SETS if s[0] in nodes),
