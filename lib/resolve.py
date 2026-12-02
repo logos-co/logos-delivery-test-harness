@@ -83,7 +83,23 @@ def resolve(m, lock_path, out_path):
         else module_ref
     )
 
-    for comp, output in manifest.outputs(m).items():
+    wanted = manifest.outputs(m)
+    rln_names = None
+    # delivery_module 0.4.0 requires rln_module to load at all, RLN on or off
+    # (logos-delivery-module#219), so a module whose own lock has the RLN
+    # modules as inputs gets them built. The LEZ chain still comes only with
+    # an "rln" section.
+    root = nodes.get(lock.get("locks", lock).get("root", "root"), {})
+    rln_required = any(s[0] in root.get("inputs", {}) for s in manifest.RLN_MODULE_SETS)
+    if manifest.uses_rln(m) or rln_required:
+        # The RLN modules, under the names this module ref's lock uses.
+        rln_names = next(
+            (s for s in manifest.RLN_MODULE_SETS if s[0] in nodes),
+            manifest.RLN_MODULE_SETS[0],
+        )
+        wanted[rln_names[1]] = wanted[rln_names[0]] = manifest.RLN_OUTPUT
+
+    for comp, output in wanted.items():
         if comp == manifest.MODULE:
             resolved[comp] = {
                 "flake": module_pinned,
@@ -127,6 +143,31 @@ def resolve(m, lock_path, out_path):
             "source": "override" if ov else "module-lock",
         }
 
+    # A newer RLN module depends on the allocator client, which the module's
+    # lock then pins. Built only where the lock names it.
+    allocator = _find(nodes, rln_names[2]) if rln_names else None
+    locked = dict((allocator or {}).get("locked") or {})
+    has_allocator = bool(locked.get("rev") and _base_url(locked))
+    if has_allocator:
+        base = _base_url(locked)
+        # The lock keeps a flake's subdirectory beside the URL.
+        if locked.get("dir") and "dir=" not in base:
+            base += ("&" if "?" in base else "?") + "dir=" + locked["dir"]
+        resolved[rln_names[2]] = {
+            "flake": _compose(base, locked["rev"], locked.get("ref")),
+            "output": manifest.RLN_OUTPUT,
+            "source": "module-lock",
+        }
+
+    if manifest.uses_allocator(m):
+        # The serving side: its own repository, pinned by the manifest.
+        alloc = m["rln"]["allocator"]
+        resolved[manifest.ALLOCATOR_MODULE] = {
+            "flake": _compose(alloc["flake"], alloc["rev"]),
+            "output": manifest.RLN_OUTPUT,
+            "source": "manifest",
+        }
+
     if manifest.uses_demo(m):
         # Not an input of the module: its own source, main unless overridden.
         # build records the commit a branch resolved to (out/demo-paths.json).
@@ -156,6 +197,11 @@ def resolve(m, lock_path, out_path):
         sys.exit(1)
 
     doc = {"module": module_pinned, "components": resolved}
+    if rln_names:
+        # Which component plays which part, for the build script.
+        doc["rln"] = {"module": rln_names[0], "lez": rln_names[1]}
+        if has_allocator:
+            doc["rln"]["allocator"] = rln_names[2]
     with open(out_path, "w") as f:
         json.dump(doc, f, indent=2)
         f.write("\n")

@@ -21,9 +21,29 @@ OUTPUTS = {
 # Built on top of those for a manifest with an "rln" section: the RLN module
 # delivery_module calls, and the LEZ registry provider that one calls. Both are
 # nodes of the module's lock, like libp2p_module.
-RLN_OUTPUTS = {
-    "liblogos_lez_rln_module": "install-portable",
-    "liblogos_rln_module": "install-portable",
+#
+# Their names depend on the module ref. Each row is (RLN module, LEZ registry
+# provider, allocator client); the first row whose RLN module the lock names is
+# the one built. The allocator client is built only where the lock names it.
+RLN_MODULE_SETS = [
+    # The split repositories (delivery_module 0.4.0 and later).
+    ("rln_module", "rln_lez_module", "membership_allocation_client_module"),
+    # logos-rln-modules, one repository with a subdirectory per module.
+    ("liblogos_rln_module", "liblogos_lez_rln_module", "rln_gifter_module"),
+]
+RLN_OUTPUT = "install-portable"
+
+# rln.lezVersion -> what `harness build` builds the local chain from: the
+# logos-execution-zone tag of the sequencer, the logos-lez-rln revision of the
+# registry tools (it must target that tag), and the suffix of their artefacts.
+LEZ_VERSIONS = {
+    "0.3": {"ref": "v0.3.2", "rlnRev": "235ddaeee84eec385a2d4b68d69f702a29c14cf3", "suffix": ""},
+    "0.4": {"ref": "v0.4.0-rc1", "rlnRev": "a06b04455d20e129ee974f211cf3a3c6fcdb21b3", "suffix": "0.4"},
+    # Same recipe as "0.4" (docker/lez.py, Dockerfile.lez-sequencer-0.4). Its
+    # wallet simulates a transaction before sending it, in risc0's r0vm: the
+    # tools image carries one, at the risc0 version the wallet resolves.
+    "0.4-rc3": {"ref": "v0.4.0-rc3", "rlnRev": "cf5e1f578a05fe5a66d845597c83c62b224aa19c",
+                "suffix": "0.4-rc3", "dockerfile": "0.4", "r0vm": "3.0.5"},
 }
 
 MODULE = "logos-delivery-module"
@@ -49,6 +69,7 @@ RESERVED_IPS = {
 }
 LEZ_SEQUENCER_IP = "10.0.0.13"
 LEZ_SEQUENCER_PORT = 3040
+LEZ_SEQUENCER_METRICS_PORT = 9000  # its ops server: /metrics, --metrics-listen-address
 
 # secp256k1, for deriving a bootstrap's peer id from its nodekey.
 _P = 2**256 - 2**32 - 977
@@ -69,7 +90,15 @@ NATIVE = "logosdeliverynode"  # the delivery node binary, in-process kademlia
 MODULE_NODE = "delivery-module"  # logoscore + delivery_module + libp2p_module
 DEMO_NODE = "delivery-demo"  # the logos-delivery-demo UI, viewable over noVNC
 AGENT_NODE = "sd-agent"  # logoscore + libp2p_module only, driven by docker/sd_agent.py
-KINDS = (NATIVE, MODULE_NODE, DEMO_NODE, AGENT_NODE)
+# logoscore + libp2p_module + the LEZ registry provider + the RLN membership
+# allocator (docker/entrypoint-allocator.sh): registers memberships for the
+# RLN nodes from its own payer. Needs rln.allocator in the manifest.
+ALLOCATOR_NODE = "rln-allocator"
+KINDS = (NATIVE, MODULE_NODE, DEMO_NODE, AGENT_NODE, ALLOCATOR_NODE)
+# The allocator's module. Not an input of the delivery module: rln.allocator
+# pins it ({"rev": <sha>}, optionally "flake").
+ALLOCATOR_MODULE = "membership_allocation_module"
+ALLOCATOR_FLAKE = "github:logos-co/logos-membership-allocation-module"
 DEFAULT_KIND = {"bootstrap": NATIVE, "member": MODULE_NODE}
 
 # Ports inside every container. A native node listens on its tcp port and is
@@ -219,6 +248,10 @@ def load(path):
     net.setdefault("subnet", "10.0.0.0/8")
     net.setdefault("clusterId", 42)
     net.setdefault("shardsInNetwork", 1)
+    # spread: members get addresses that share as few leading bits with each
+    # other and the bootstraps as the subnet allows (spread_addresses), instead
+    # of the hash scatter.
+    net.setdefault("spread", False)
 
     # "rln": {} (or with overrides) turns the local LEZ chain and its RLN
     # registry on; a group then opts in with env RLN=1.
@@ -226,7 +259,23 @@ def load(path):
         rln = m["rln"] = {k: v for k, v in m["rln"].items() if not k.startswith("_")}
         rln.setdefault("epochSizeSec", 10)
         rln.setdefault("maxEpochGap", 3)
-        rln.setdefault("sequencerImage", "logos-sim-lez-sequencer:local")
+        # lezVersion: the chain line the RLN modules of the chosen module ref
+        # read. "0.3" is logos-execution-zone v0.3.2; "0.4" is v0.4.0-rc1, with
+        # another account format, genesis and funding (docker/lez.py);
+        # "0.4-rc3" is v0.4.0-rc3.
+        rln.setdefault("lezVersion", "0.3")
+        if rln["lezVersion"] not in LEZ_VERSIONS:
+            _fail(f"rln.lezVersion must be one of {sorted(LEZ_VERSIONS)}")
+        suffix = LEZ_VERSIONS[rln["lezVersion"]]["suffix"]
+        rln.setdefault("sequencerImage", "logos-sim-lez-sequencer:" + (suffix or "local"))
+        rln.setdefault("toolsImage", "logos-sim-lez:" + (suffix or "local"))
+        # allocator: memberships come from an rln-allocator node, not from each
+        # node's own funded payer.
+        if rln.get("allocator") is not None:
+            alloc = rln["allocator"]
+            alloc.setdefault("flake", ALLOCATOR_FLAKE)
+            if not _is_sha(alloc.get("rev") or ""):
+                _fail("rln.allocator needs \"rev\": the full commit of the allocator module")
 
     groups = m.get("groups") or []
     if not groups:
@@ -294,6 +343,10 @@ def load(path):
                 _fail(f"group '{g['name']}': env RLN=1 needs an \"rln\" section in the manifest")
             if g["kind"] != MODULE_NODE:
                 _fail(f"group '{g['name']}': RLN runs on {MODULE_NODE} nodes only")
+        if g["kind"] == ALLOCATOR_NODE and not uses_allocator(m):
+            _fail(f"group '{g['name']}': an {ALLOCATOR_NODE} node needs rln.allocator in the manifest")
+    if uses_allocator(m) and not any(g["kind"] == ALLOCATOR_NODE for g in groups):
+        _fail(f"rln.allocator needs a group of kind {ALLOCATOR_NODE}")
 
     # Overrides carry a _comment key for humans; drop it.
     overrides = {
@@ -461,9 +514,15 @@ def uses_rln(m):
     return bool(m.get("rln"))
 
 
+def uses_allocator(m):
+    """Whether the RLN nodes ask an rln-allocator node for their memberships."""
+    return bool((m.get("rln") or {}).get("allocator"))
+
+
 def outputs(m):
-    """Component -> flake output, for everything this manifest builds."""
-    return {**OUTPUTS, **(RLN_OUTPUTS if uses_rln(m) else {})}
+    """Component -> flake output, for what every manifest builds. The RLN
+    modules come on top, under the names the module's lock uses (resolve.py)."""
+    return dict(OUTPUTS)
 
 
 def image(m):
@@ -529,6 +588,42 @@ def mix_node(g):
         return None
     return (f"/ip4/{g['ip']}/tcp/{MODULE_TCP_PORT}/p2p/{peer_id(env['NODEKEY'])}"
             f":{x25519_public(env['MIXKEY'])}")
+
+
+def spread_addresses(net, count, taken):
+    """`count` addresses in `net` that share as few leading bits as possible
+    with each other and with `taken` (a set of ip_address, extended in place).
+
+    The nim-libp2p registrar makes an advertiser wait advertExpiry * ipSim, and
+    ipSim (iptree.ipScore) counts the tree levels on the advertiser's path whose
+    counter exceeds total / 2^depth. Inside one /8 with fewer than 256 addresses
+    in the tree, that is every level of the longest prefix shared with any held
+    ad, so the wait follows the longest common prefix: pick each address to keep
+    that as short as possible. Candidates: 2^7 prefixes of the leading free bits
+    in bit-reversed order (coarse splits first), each with the host part 1.20."""
+    free = 32 - net.prefixlen
+    bits = min(7, free - 9)
+    shift = free - bits
+    cands = []
+    for k in range(1 << bits):
+        r = int(f"{k:0{bits}b}"[::-1], 2)
+        ip = net[(r << shift) | 0x114]
+        if (int(ip) - int(net.network_address) >= INFRA_HOSTS
+                and str(ip) not in RESERVED_IPS):
+            cands.append(ip)
+
+    def shared(a):
+        return max((32 - (int(a) ^ int(b)).bit_length() for b in taken), default=0)
+
+    out = []
+    for _ in range(count):
+        free_cands = [c for c in cands if c not in taken]
+        if not free_cands:
+            _fail(f"network.spread: no address left in {net} for {count} nodes")
+        best = min(free_cands, key=shared)
+        taken.add(best)
+        out.append(str(best))
+    return out
 
 
 def libp2p_privkey(g):

@@ -31,6 +31,8 @@
 #   HARNESS_MANIFEST   manifest to use          (default: ./harness.json)
 #   BUILDER_IMAGE      nix builder image        (default: nixos/nix:2.24.9)
 #   NIX_VOLUME         builder's nix store      (default: logos-harness-nix)
+#   NIX_PKG            nix the builder runs, a store path fetched into
+#                      NIX_VOLUME          (default: nix 2.31.2, see below)
 #   IMAGE              runtime image to build and run, over the manifest's
 #                      "image"                  (default: logos-sim:local)
 #   LEZ_REF            logos-execution-zone tag the RLN sequencer is built from
@@ -43,6 +45,18 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 MANIFEST=${HARNESS_MANIFEST:-$here/harness.json}
 BUILDER_IMAGE=${BUILDER_IMAGE:-nixos/nix:2.24.9}
 NIX_VOLUME=${NIX_VOLUME:-logos-harness-nix}
+# The store volume is mounted over the image's /nix, so the image's own nix is
+# hidden and the volume's (the one it was first filled from, 2.24.9) runs. That
+# nix fails to read the delivery module's lock since its rln_module inputs
+# follow nested ones (logos-delivery-module#196: "cannot find flake
+# 'flake:membership_allocation_client_module'"); 2.31.2 reads it. NIX_PKG is
+# the nixos/nix:2.31.2 image's nix, realised from cache.nixos.org into the
+# volume, rooted, and put first on PATH by nix_prefix.
+NIX_PKG=${NIX_PKG:-/nix/store/00zgs0llssjyxm7kwzd6wy6xnaqbglnm-nix-2.31.2}
+nix_prefix="mkdir -p /etc/nix
+    echo 'experimental-features = nix-command flakes' > /etc/nix/nix.conf
+    nix-store -r '$NIX_PKG' --add-root /nix/var/nix/gcroots/harness-nix --indirect >/dev/null
+    export PATH='$NIX_PKG/bin':\$PATH"
 LEZ_REF=${LEZ_REF:-v0.3.2}
 PY=${PYTHON:-python3}
 
@@ -80,8 +94,7 @@ cmd_resolve() {
   flake=$($PY -c "import manifest;print(manifest.module_flake(manifest.load('$MANIFEST')))")
   log "reading the flake lock of $flake"
   docker run --rm -v "$NIX_VOLUME:/nix" -v "$out:/out" "$BUILDER_IMAGE" sh -euc "
-    mkdir -p /etc/nix
-    echo 'experimental-features = nix-command flakes' > /etc/nix/nix.conf
+    $nix_prefix
     # --no-write-lock-file: a remote flake whose own lock is not fully pinned
     # would otherwise be updated in place, which nix cannot do and we do not want.
     nix flake metadata --json --no-write-lock-file '$flake' > /out/lock.json
@@ -96,7 +109,8 @@ cmd_build() {
   docker run --rm \
     -v "$NIX_VOLUME:/nix" \
     -v "$out:/out" \
-    "$BUILDER_IMAGE" sh -euc 'sh /out/build-inside.sh'
+    "$BUILDER_IMAGE" sh -euc "$nix_prefix
+    sh /out/build-inside.sh"
   local demo image
   image=$(image)
   demo=$($PY -c "import json;print('logos-delivery-demo' in json.load(open('$out/resolved.json'))['components'])")
@@ -120,34 +134,53 @@ cmd_build() {
 # What an RLN run adds to the nix builds: the local LEZ chain. Each piece is
 # built once and kept; remove the image (or out/lez-tools) to build it again.
 build_lez() {
-  local seq
-  seq=$($PY -c "import manifest;print(manifest.load('$MANIFEST')['rln']['sequencerImage'])")
+  local seq tools ref rln_rev dockerfile r0vm suffix
+  # The chain line the manifest asks for (rln.lezVersion, lib/manifest.py
+  # LEZ_VERSIONS): sequencer tag, registry tools revision, the sequencer's
+  # Dockerfile suffix and the r0vm version of the tools ("-" for none),
+  # artefact suffix (last: it may be empty).
+  read -r seq tools ref rln_rev dockerfile r0vm suffix < <($PY -c "
+import manifest
+r = manifest.load('$MANIFEST')['rln']
+v = manifest.LEZ_VERSIONS[r['lezVersion']]
+print(r['sequencerImage'], r['toolsImage'], v['ref'], v['rlnRev'],
+      v.get('dockerfile', v['suffix']) or '-', v.get('r0vm', '-'), v['suffix'])")
+  [ "$dockerfile" = - ] && dockerfile=""
+  [ "$r0vm" = - ] && r0vm=""
+  # LEZ_REF in the environment still moves the default line's sequencer.
+  [ -z "$suffix" ] && ref=$LEZ_REF
+  local default_seq=logos-sim-lez-sequencer:${suffix:-local}
   # The standalone sequencer, from source for this host's platform (see
-  # docker/Dockerfile.lez-sequencer). A manifest naming another image brings its own.
-  if [ "$seq" = logos-sim-lez-sequencer:local ] && ! docker image inspect "$seq" >/dev/null 2>&1; then
-    log "docker build $seq from logos-execution-zone $LEZ_REF"
-    [ -d "$out/lez-src/logos-execution-zone/.git" ] ||
-      git clone -q --depth 1 --branch "$LEZ_REF" \
-        https://github.com/logos-blockchain/logos-execution-zone.git "$out/lez-src/logos-execution-zone"
-    docker build -t "$seq" -f "$here/docker/Dockerfile.lez-sequencer" "$out/lez-src/logos-execution-zone"
+  # docker/Dockerfile.lez-sequencer*). A manifest naming another image brings its own.
+  if [ "$seq" = "$default_seq" ] && ! docker image inspect "$seq" >/dev/null 2>&1; then
+    local src=$out/lez-src/logos-execution-zone${suffix:+-$suffix}
+    log "docker build $seq from logos-execution-zone $ref"
+    [ -d "$src/.git" ] ||
+      git clone -q --depth 1 --branch "$ref" \
+        https://github.com/logos-blockchain/logos-execution-zone.git "$src"
+    docker build -t "$seq" -f "$here/docker/Dockerfile.lez-sequencer${dockerfile:+-$dockerfile}" "$src"
   fi
   # logos-lez-rln's guest programs and tools (docker/build-lez.sh): the guest
   # programs as linux/amd64, with the docker socket; the tools natively.
-  if [ ! -x "$out/lez-tools/lez-rln/target/release/run_setup" ]; then
-    local platform
+  local tools_dir=lez-tools${suffix:+-$suffix}
+  if [ ! -x "$out/$tools_dir/lez-rln/target/release/run_setup" ]; then
+    local platform step
     for platform in linux/amd64 ""; do
-      log "building logos-lez-rln's ${platform:+guest programs ($platform)}${platform:-tools}"
+      step=tools
+      [ -n "$platform" ] && step=guest
+      log "building logos-lez-rln's $step${platform:+ programs ($platform)} at $rln_rev"
       docker build -q ${platform:+--platform $platform} -t logos-sim-lez-build:local \
         -f "$here/docker/Dockerfile.lez-build" "$here/docker"
       docker run --rm ${platform:+--platform $platform} \
+        -e LEZ_RLN_REV="$rln_rev" -e LEZ_SUFFIX="$suffix" -e R0VM_VERSION="$r0vm" \
         -v logos-harness-lez-build:/work -v "$out:/out" \
         -v "$here/docker/build-lez.sh:/build-lez.sh:ro" \
         -v /var/run/docker.sock:/var/run/docker.sock \
-        logos-sim-lez-build:local bash /build-lez.sh "${platform:+guest}${platform:-tools}"
+        logos-sim-lez-build:local bash /build-lez.sh "$step"
     done
   fi
-  log "docker build logos-sim-lez:local"
-  docker build -q -t logos-sim-lez:local -f "$here/docker/Dockerfile.lez" "$here"
+  log "docker build $tools"
+  docker build -q -t "$tools" --build-arg TOOLS="out/$tools_dir" -f "$here/docker/Dockerfile.lez" "$here"
 }
 
 cmd_gen() {
@@ -252,6 +285,16 @@ print(' '.join(f\"{g['name']}@{t}s\" for g in plan if not g.get('manual') for t 
     sleep 1
   done
   t0=$(cat "$out/t0")
+  # The Docker VM as a whole (every 5 s) and the macOS host (every 30 s), so a
+  # slowdown can be told apart from the host running short: out/host/.
+  local hs="$(basename "$here")-hoststats" mac
+  mkdir -p "$out/host"
+  docker rm -f "$hs" >/dev/null 2>&1 || true
+  docker run -d --rm --name "$hs" -e END=$((t0 + duration + 120)) \
+    -v "$out:/out" -v "$here/docker/hoststats.sh:/hoststats.sh:ro" \
+    debian:trixie-slim sh /hoststats.sh >/dev/null ||
+    log "warning: no Docker VM sampler"
+  "$here/lib/macstats.sh" "$out/host/mac.tsv" $((t0 + duration + 120)) "$out/abort" & mac=$!
   # CPU and memory of every container, every 30 s: out/stats.tsv.
   : > "$out/stats.tsv"
   local tick=0
@@ -262,6 +305,8 @@ print(' '.join(f\"{g['name']}@{t}s\" for g in plan if not g.get('manual') for t 
       grep "$(basename "$here")-" >> "$out/stats.tsv"
   done
   touch "$out/abort"
+  docker rm -f "$hs" >/dev/null 2>&1 || true
+  kill $mac 2>/dev/null || true
   wait $up
   rm -f "$out/abort"
   log "T0+$(($(date +%s) - t0))s -- end of run"
@@ -395,6 +440,22 @@ cmd_collect() {
   "$here/promq.sh" '{__name__=~"mix_messages_recvd_total|mix_messages_forwarded_total|mix_messages_error_total|mix_reply_timeouts_total"}' \
     > "$dir/q_mixload.json" 2>&1 || true
   cp "$out/stats.tsv" "$dir/" 2>/dev/null || true
+  cp -r "$out/host" "$dir/" 2>/dev/null || true
+  # RLN request time as the node sees it (logos_delivery_rln_request_duration_seconds,
+  # request to reply, per RLN and method) over 10-min windows, the last one ending
+  # now: p50 / p90 / p99 and the requests per outcome. And the LEZ sequencer's own
+  # metrics, per minute.
+  local q h='logos_delivery_rln_request_duration_seconds' now k range
+  now=$(date +%s); k=$((window / 600)); [ "$k" -lt 1 ] && k=1
+  range="&start=$((now - k * 600))&end=$now&step=600"
+  enc() { $PY -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
+  for q in 0.5 0.9 0.99; do
+    "$here/promq.sh" --raw "/api/v1/query_range?query=$(enc "histogram_quantile($q, sum by (le, rln, method) (rate(${h}_bucket[10m])))")$range" \
+      > "$dir/q_rln_p${q#0.}.json" 2>&1 || true
+  done
+  "$here/promq.sh" --raw "/api/v1/query_range?query=$(enc "sum by (rln, method, outcome) (increase(${h}_count[10m]))")$range" \
+    > "$dir/q_rln_count.json" 2>&1 || true
+  "$here/promq.sh" "{job=\"lez\"}[${window}s:60s]" > "$dir/q_lez.json" 2>&1 || true
   # Mix routes, from every node's log: which node was the exit of which message
   # (its lightpush request names the hash), and each try of a sender.
   # A node whose log comes back empty or with an error is asked again, and
@@ -461,6 +522,7 @@ print(' '.join(s for g in json.load(open('$out/plan.json')) if g['kind']=='deliv
       dc cp "$s:/tmp/screen.png" "$dir/$s.png" >/dev/null 2>&1
   done
   cmd_report "$dir" > "$dir/report.txt" 2>&1 || true
+  $PY "$here/lib/host_report.py" "$dir" > "$dir/host.txt" 2>&1 || true
   # Message delivery, when the manifest had a sender (SEND_COUNT in a group's env).
   ls "$dir"/*.send.jsonl >/dev/null 2>&1 &&
     { $PY "$here/lib/msg_report.py" "$dir" > "$dir/delivery.txt" 2>&1 || true; }

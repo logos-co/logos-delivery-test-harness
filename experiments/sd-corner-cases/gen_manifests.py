@@ -35,9 +35,10 @@ def delivery(name, count, start=0):
             "env": {"LOOKUP_INTERVAL": "15"}}
 
 
-def manifest(comment, groups):
+def manifest(comment, groups, duration=None):
     return {
         "_comment": comment,
+        **({"duration": duration} if duration else {}),
         "module": BASE["module"],
         "overrides": BASE["overrides"],
         "network": BASE["network"],
@@ -51,7 +52,7 @@ CASES = {
         agent("looker", 1, SD_LOOKUP="sd/smoke-common", SD_LOOKUP_ROTATE="sd/smoke-[1-2]",
               SD_LOOKUP_PER_CYCLE="2", SD_LOOKUP_INTERVAL="15"),
         delivery("delivery", 1),
-    ]),
+    ], duration=300),
     "iso": manifest("crash isolation: same lookup load, parallel vs sequential CLI calls", [
         agent("adv", 40, SD_ADVERTISE="sd/iso-{i}"),
         agent("look-par", 3, SD_LOOKUP_ROTATE="sd/iso-[1-40]", SD_LOOKUP_PER_CYCLE="5",
@@ -112,6 +113,37 @@ CASES = {
 CASES["c5"] = dict(CASES["c1"], _comment="C5: C1b replay with registrar reason logging; sequential lookers only")
 CASES["c5"]["groups"] = [g for g in CASES["c1"]["groups"] if g["name"] != "lookers-par"]
 CASES["c5"]["groups"] = [dict(g, count=10) if g["name"] == "lookers" else g for g in CASES["c5"]["groups"]]
+
+# R1/R2 (RERUN-PLAN.md): C1's workload with the bootstrap at the harness default
+# (100 connections, 50 inbound), as in C1's first attempt. R2 adds two more
+# bootstraps at the same limits, and every member is configured with all three.
+BOOT_DEFAULT = {k: v for k, v in BOOT.items() if k != "env"}
+BOOTS_R2 = [BOOT_DEFAULT] + [
+    # 10.0.0.11-15 are prometheus, grafana and the LEZ services.
+    dict(BOOT_DEFAULT, name=f"boot{n}", ip=f"10.0.0.{18 + n}", nodekey=str(10 - n) * 64)
+    for n in (2, 3)
+]
+C1_MEMBERS = [g for g in CASES["c1"]["groups"] if g["role"] != "bootstrap"]
+CASES["r1"] = dict(CASES["c1"], _comment="R1: C1 with one bootstrap at default limits (50 inbound)",
+                   groups=[BOOT_DEFAULT] + C1_MEMBERS)
+CASES["r2"] = dict(CASES["c1"], _comment="R2: R1 with three bootstraps at default limits, members join all",
+                   groups=BOOTS_R2 + [dict(g, joinAll=True) for g in C1_MEMBERS])
+
+# Rare among noise: 56 nodes advertise and look up one shared service; after a
+# 16-min warm-up (past the 15-min ad lifetime, E = 900 s) two nodes advertise
+# a rare service. Two searchers look up only that:
+# a warm one up from T0 and a cold one that starts with the rare advertisers.
+# Measures the rare service's time-to-findable per searcher and how fully the
+# noise nodes find each other. 35 min.
+CASES["rare"] = manifest("Rare among noise: 56 x sd/noise; at +16 min 2 x sd/rare; warm + cold searcher", [
+    agent("noise", 56, SD_ADVERTISE="sd/noise", SD_LOOKUP="sd/noise",
+          SD_LOOKUP_INTERVAL="60", SD_LOOKUP_PARALLEL="0"),
+    agent("rare", 2, start=960, jitter=0, SD_ADVERTISE="sd/rare"),
+    agent("searcher-warm", 1, SD_LOOKUP="sd/rare",
+          SD_LOOKUP_INTERVAL="10", SD_LOOKUP_PARALLEL="0"),
+    agent("searcher-cold", 1, start=960, jitter=0, SD_LOOKUP="sd/rare",
+          SD_LOOKUP_INTERVAL="10", SD_LOOKUP_PARALLEL="0"),
+], duration=2100)
 
 if __name__ == "__main__":
     os.makedirs(os.path.join(HERE, "manifests"), exist_ok=True)

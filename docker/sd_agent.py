@@ -5,7 +5,7 @@ Drives libp2p_module's service discovery through `logoscore call`, as the
 group's environment says, and writes one JSON line per event to
 /traces/<host>.sd.jsonl:
 
-  self    {peerId, ip}                       once, at start
+  self    {peerId, ip, probe, probe_s}       once, at start; probe: connected / no-peers
   adv     {svc, ok, ms, err}                 discoStartAdvertising
   unadv   {svc, ok, ms, err}                 discoStopAdvertising
   lookup  {svc, ok, ms, n, peers, err}       discoLookup; peers = peer ids returned
@@ -151,7 +151,8 @@ def main():
     ok, _, body, err = call("getNodeInfo", "PeerId")
     pid = _PEER.findall(str(body)) if ok else []
     emit("self", peerId=pid[0] if pid else None, ip=socket.gethostbyname(HOST),
-         group=os.environ.get("GROUP_NAME"), index=int(IDX), err=err)
+         group=os.environ.get("GROUP_NAME"), index=int(IDX), err=err,
+         probe=os.environ.get("PROBE"), probe_s=int(os.environ.get("PROBE_S", "-1")))
     workers = []
     adv = expand(os.environ.get("SD_ADVERTISE", ""))
     # Advertise in parallel: a hub's 40-odd services would otherwise trickle in

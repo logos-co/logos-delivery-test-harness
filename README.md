@@ -178,7 +178,11 @@ the module's flake lock still points at an older logos-delivery.
 
 `lib/gen_mixnet.py` writes a mix network of any size (`--mix`, `--senders`,
 `--receivers`, `--mix-kind native|module`, `--rln`, `--stop N --stop-at S`,
-`--delivery-rev`, `--image`, `--duration`).
+`--delivery-rev`, `--image`, `--duration`). `--base <manifest>` takes the
+build, chain, network, bootstrap and allocator from a manifest and resizes its
+mix, receiver and sender groups; `--allocator-funding N` sets the allocator's
+`ALLOCATOR_FUNDING`; `--spread` sets `network.spread` and spreads the mix nodes
+the same way.
 
 A logos-delivery that restricts mix to public addresses needs
 `--mix-allow-all-addresses=true` on native mix nodes and `MIX_ALLOW_ALL=1` on
@@ -321,6 +325,11 @@ before anything is built.
 - `shardsInNetwork` (default `1`) — the shard count, rendered into the module
   profiles as `@SHARDS@`. Not per group: every node of a network must shard the
   same way. logosdeliverynode nodes always get `--shard=0`.
+- `spread` (default `false`) — instead of the hash scatter, give each member
+  the address sharing the shortest prefix with the bootstraps and the members
+  placed before it (`manifest.spread_addresses`). Inside one /8 the registrar's
+  IP score is that shared prefix, so this gives the shortest first-advert
+  waits the subnet allows (13 shared bits at most for 34 nodes).
 
 ### Groups
 
@@ -519,7 +528,8 @@ deploys an RLN registry on it; without the section nothing changes. A
 | `RLN=1` | off | Relay RLN: the node validates proofs, registers a membership and attaches proofs to what it sends. |
 | `RLN_MEMBERSHIP=0` | `1` | No membership: the node validates, and its sends end in `messageError`. |
 | `RLN_VALIDATE=0` | `1` | Attach proofs without validating incoming ones. |
-| `MIX_RLN=1` | off | Per-hop Mix proofs from the same registry (needs `RLN=1` and a flat-shape profile: `mixnode.json.tpl`, `member-mix-static.json.tpl`). |
+| `MIX_RLN=1` | off | Per-hop Mix proofs from the same registry (needs `RLN=1` and a flat-shape profile: `mixnode.json.tpl`, `member-mix-static.json.tpl`). Without it the preset names no mix registry, so the node takes no Mix membership. |
+| `RELAY_RLN=0` | `1` | Mix RLN without Relay RLN (with `RLN=1`, `MIX_RLN=1`): the preset turns Relay RLN off and the node waits for no Relay membership. Needs logos-delivery-module#205. |
 
 What runs: `lez-init` mints the payer the chain funds at genesis, `lez-sequencer`
 produces blocks, `lez-setup` deploys the registry and then funds each node's LEZ
@@ -736,6 +746,9 @@ What `collect` (and so `run`) leaves in the directory:
 | `delivery.txt`, `*.send.jsonl`, `*.msg.jsonl` | the delivery report with its verdict; every send call and every delivery_module event per node |
 | `mixlog.txt`, `q_mixload.json`, `q_mixpool.json` | mix exits and tries per message; per-node mix counters; the usable pool since T0 |
 | `stats.tsv` | CPU and memory per container every 30 s (`run` only) |
+| `host/vm.tsv`, `host/mac.tsv`, `host.txt` | the Docker VM every 5 s (`docker/hoststats.sh`) and the macOS host every 30 s (`lib/macstats.sh`), `run` only; `host.txt` (`lib/host_report.py`) puts them per 10 min next to the RLN request time and the LEZ sequencer's metrics |
+| `q_rln_p5.json`, `q_rln_p9.json`, `q_rln_p99.json`, `q_rln_count.json` | `logos_delivery_rln_request_duration_seconds` per 10-min step: p50 / p90 / p99 per RLN and method, requests per outcome. Empty on a delivery without the histogram |
+| `q_lez.json` | the LEZ sequencer's own metrics (job `lez`, its ops port 9000), per minute |
 | `q_up.json`, `q_peers.json`, `q_relay.json` | Prometheus at collection |
 | `*.sd.jsonl` | sd-agent events |
 | `*.log`, `mN.png` | kept container logs; a screenshot of each demo |

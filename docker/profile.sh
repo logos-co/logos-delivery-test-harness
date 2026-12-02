@@ -38,6 +38,11 @@ mixnodes=""
 # an older one refuses the unknown key.
 mixallow=""
 [ "${MIX_ALLOW_ALL:-0}" = 1 ] && mixallow='"mix-allow-all-addresses": true,'
+# MIX_KEY_ROTATION=1: the node generates and rotates its mix key and takes mix
+# keys from discovery only; MIXKEY and MIXNODES are then ignored. Set it on
+# every node that runs Mix, or on none. Needs logos-delivery#4812.
+mixrotation=""
+[ "${MIX_KEY_ROTATION:-0}" = 1 ] && mixrotation='"mix-key-rotation": true,'
 # RLN=1: Relay RLN on the registry the lez-setup service deployed on the local
 # LEZ chain (a manifest with an "rln" section). RLN has no config key: it comes
 # from the presets file, whose one entry replaces the module's built-in settings
@@ -57,20 +62,53 @@ if [ "${RLN:-0}" = 1 ]; then
   export LOGOS_DELIVERY_RLN_PRESETS=/data/rln-presets.json
   # Epoch 10 s and gap 3 are the Mix profile's: Mix RLN refuses to start on a
   # backend configured otherwise.
-  printf '{"%s": {"enabled": true, "registry-id": "%s", "epoch-size-sec": %s, "max-epoch-gap": %s, "enable-validation": %s}}\n' \
-    "${RLN_PRESET:-}" "$rlnregistry" "${RLN_EPOCH:-10}" "${RLN_MAX_EPOCH_GAP:-3}" "$validate" \
+  # RLN_MIX_REGISTRY=1 (manifest rln.mixRegistry): Mix RLN on a registry of its
+  # own, which lez-setup deployed beside the Relay one. The preset names it, so
+  # the module starts the backend for both. Needs a delivery_module that knows
+  # the mix-* preset keys. No allocator runs here: memberships are registered.
+  # RLN_ALLOCATOR=1 (manifest rln.allocator): the RLN module asks the
+  # allocators it finds through libp2p service discovery, at the default auth
+  # vector (peer-any); the node's own payer stays unfunded.
+  # RELAY_RLN=0 (with RLN=1 and MIX_RLN=1): the preset turns Relay RLN off and
+  # keeps the Mix membership, so the node runs Mix RLN alone. MIX_RLN=0 leaves
+  # the mix registry out of the preset, so the node takes no Mix membership.
+  # Both need a delivery_module whose preset memberships are independent
+  # (logos-delivery-module#205).
+  relayrln=true; [ "${RELAY_RLN:-1}" = 1 ] || relayrln=false
+  mixregistry=$rlnregistry mixpreset=""
+  discover=false; [ "${RLN_ALLOCATOR:-0}" = 1 ] && discover=true
+  # rln_module >= 0.18.0 finds allocators on its own libp2p node, bootstrapped
+  # from a per-network table; the local chain's network ("logos:local:...")
+  # is not in its built-in one, so without this it reports "discovery
+  # unavailable: no bootstrap peer" and falls back to the (unfunded) payer.
+  # The allocator advertises on the fleet's DHT, so its bootstraps are ours.
+  if [ "$discover" = true ] && [ -n "$bootstraps" ]; then
+    export RLN_ALLOCATOR_NETWORKS="{\"format\":\"rln-allocator-networks\",\"version\":1,\"networks\":[{\"reference\":\"local\",\"description\":\"harness fleet DHT\",\"bootstrap_peers\":[$bootstraps]}]}"
+  fi
+  if [ "${RLN_MIX_REGISTRY:-0}" = 1 ] && [ "${MIX_RLN:-0}" = 1 ]; then
+    [ -s /lez/mix-registry-id ] || { log "RLN FAILED: no mix registry from lez-setup"; exit 1; }
+    mixregistry=$(cat /lez/mix-registry-id)
+    mixpreset=$(printf ', "mix-registry-id": "%s", "mix-metadata-topic": "%s", "allocator-discover": %s' \
+      "$mixregistry" "${MIX_RLN_TOPIC:-/sim/1/mix-rln-metadata/proto}" "$discover")
+  elif [ "$discover" = true ]; then
+    mixpreset=', "allocator-discover": true'
+  fi
+  printf '{"%s": {"enabled": %s, "registry-id": "%s", "epoch-size-sec": %s, "max-epoch-gap": %s, "enable-validation": %s%s}}\n' \
+    "${RLN_PRESET:-}" "$relayrln" "$rlnregistry" "${RLN_EPOCH:-10}" "${RLN_MAX_EPOCH_GAP:-3}" "$validate" "$mixpreset" \
     > "$LOGOS_DELIVERY_RLN_PRESETS"
 fi
-# MIX_RLN=1 (with RLN=1): per-hop Mix proofs from the same RLN backend and
-# registry, coordinated on MIX_RLN_TOPIC. Flat-shape profiles only.
+# MIX_RLN=1 (with RLN=1): per-hop Mix proofs from the same RLN backend,
+# coordinated on MIX_RLN_TOPIC; on the Relay registry, or on the mix registry
+# with RLN_MIX_REGISTRY=1. Flat-shape profiles only.
 mixrln=""
-[ "${MIX_RLN:-0}" = 1 ] && mixrln="\"mix-rln-registry-id\": \"$rlnregistry\", \"mix-rln-metadata-topic\": \"${MIX_RLN_TOPIC:-/sim/1/mix-rln-metadata/proto}\","
+[ "${MIX_RLN:-0}" = 1 ] && mixrln="\"mix-rln-registry-id\": \"${mixregistry:-}\", \"mix-rln-metadata-topic\": \"${MIX_RLN_TOPIC:-/sim/1/mix-rln-metadata/proto}\","
 sed -e "s|@IP@|$IP|g" -e "s|@BOOTSTRAPS@|$bootstraps|g" -e "s|@LOOKUP@|$LOOKUP|g" \
     -e "s|@MIX_ALLOW_ALL@|$mixallow|g" -e "s|@MIX_RLN@|$mixrln|g" \
+    -e "s|@MIX_KEY_ROTATION@|$mixrotation|g" \
     -e "s|@NODEKEY@|${NODEKEY:-}|g" -e "s|@MIXKEY@|${MIXKEY:-}|g" \
     -e "s|@MIXNODES@|$mixnodes|g" -e "s|@ANONYMITY@|${ANONYMITY_LEVEL:-Preferred}|g" \
     -e "s|@CLUSTER@|$CLUSTER_ID|g" -e "s|@SHARDS@|$NUM_SHARDS|g" \
-    -e "s|@TCP_PORT@|$TCP_PORT|g" \
+    -e "s|@TCP_PORT@|$TCP_PORT|g" -e "s|@LOG_LEVEL@|${LOG_LEVEL:-DEBUG}|g" \
     "$tpl" > /data/member.json
 
 # Spread simultaneous replica starts a little: N daemons loading plugins at the

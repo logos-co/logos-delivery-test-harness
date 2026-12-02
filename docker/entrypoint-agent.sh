@@ -21,7 +21,8 @@ done
 privkey=""
 [ -n "${LIBP2P_PRIVKEY:-}" ] && privkey=",\"privKey\":\"${LIBP2P_PRIVKEY}\""
 conns=${P2P_MAX_CONNS:-100}
-export LIBP2P_MODULE_CONFIG="{\"addrs\":[\"/ip4/${IP}/tcp/${P2P_PORT}\"],\"transport\":\"tcp\",\"maxConnections\":${conns},\"maxInConnections\":$((conns / 2)),\"maxOutConnections\":$((conns / 2)),\"mountGossipsub\":false,\"bootstrapNodes\":[${bn}]${privkey}}"
+# libp2p_module 1.1.0 and later leave service discovery unmounted by default.
+export LIBP2P_MODULE_CONFIG="{\"addrs\":[\"/ip4/${IP}/tcp/${P2P_PORT}\"],\"transport\":\"tcp\",\"maxConnections\":${conns},\"maxInConnections\":$((conns / 2)),\"maxOutConnections\":$((conns / 2)),\"mountGossipsub\":false,\"mountKad\":true,\"mountServiceDiscovery\":true,\"bootstrapNodes\":[${bn}]${privkey}}"
 mkdir -p /data /traces
 
 if [ "${START_JITTER:-0}" -gt 0 ]; then
@@ -70,6 +71,26 @@ until logoscore call libp2p_module getNodeInfo PeerId --json >/tmp/pid.out 2>&1 
   sleep 2
 done
 log "start OK ($(( $(date +%s) - t0 ))s) $(grep -oE '(16Uiu2|12D3KooW)[A-Za-z0-9]*' /tmp/pid.out | head -1)"
+
+# Isolation probe: poll the connected peers, inbound and outbound (the binding
+# takes one direction per call: 0 in, 1 out), until there is one, for at most
+# PROBE_TIMEOUT seconds. A node the bootstrap refused gets none. Only a signal:
+# R1 showed outbound-only counts at 0 for nodes that later filled their routing
+# table; the sampler's kad_routing_table_peers decides isolation.
+# kadWaitBootstrap is not used: it returns ok also for an isolated node, and
+# a wait longer than the CLI's makes the late reply segfault the daemon.
+t1=$(date +%s) peers=0
+while :; do
+  for dir in 0 1; do logoscore call libp2p_module connectedPeers $dir --json; done >/tmp/peers.out 2>&1
+  peers=$(grep -oE '(16Uiu2|12D3KooW)[A-Za-z0-9]*' /tmp/peers.out | sort -u | wc -l | tr -d ' ')
+  [ "$peers" -gt 0 ] && break
+  [ $(( $(date +%s) - t1 )) -ge "${PROBE_TIMEOUT:-60}" ] && break
+  sleep 2
+done
+probe_s=$(( $(date +%s) - t1 ))
+if [ "$peers" -gt 0 ]; then probe=connected; else probe=no-peers; fi
+log "probe $probe: $peers connected peer(s) after ${probe_s}s"
+export PROBE="$probe" PROBE_S="$probe_s"
 
 retry "load-module openmetrics" logoscore load-module openmetrics
 retry "openmetrics start" logoscore call openmetrics start \
