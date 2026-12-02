@@ -85,6 +85,10 @@ def table(rows, head):
 print(f"sd report: {d}" + (f"  (excluding {len(EXCLUDE)} nodes: {','.join(sorted(EXCLUDE))})" if EXCLUDE else ""))
 print(f"T0 {t0:.0f}; {len(peer_node)} agents reported a peer id; {len(lookups)} lookups; "
       f"{len(spans)} advertised (node, service) pairs; {len(flappers)} flapper(s)\n")
+iso = sorted(e["node"] for e in ev if e["ev"] == "self" and e.get("probe") == "no-peers")
+if iso:
+    print(f"probe no-peers (no connected peer within the probe; see kad_routing_table_peers): "
+          f"{len(iso)}: {' '.join(iso)}\n")
 
 # 1. Lookups per window: latency and failures.
 print(f"== lookups per {W // 60}-min window (all services)")
@@ -179,10 +183,29 @@ if multi:
             per.append((group_of.get(n, "?"), (hits[0] - first_adv[(n, svc)]) if hits else float("inf")))
         for g, x in per:
             agg[g].append(x)
-        if len(multi) <= 12:
-            rows.append([svc] + [f"{g}:{mmss(x)}" for g, x in per])
+        # Per looker group (and all lookers together): each provider's first hit
+        # from its own first advertise, and "all found" = the first time that
+        # group's lookups since the earliest advertise have returned every one.
+        pids = {n: node_peer.get(n) for n in providers[svc]}
+        lgroups = sorted({group_of.get(e["node"], "?") for e in by_svc[svc]})
+        for lg in (["any"] + lgroups if len(lgroups) > 1 else ["any"]):
+            evs = [e for e in by_svc[svc] if e["ok"] and e["t"] >= first_any
+                   and (lg == "any" or group_of.get(e["node"]) == lg)]
+            got, t_all = set(), float("inf")
+            for e in evs:
+                got |= set(pids.values()) & set(e["peers"])
+                if got == set(pids.values()):
+                    t_all = e["t"] - first_any
+                    break
+            per_l = []
+            for n in sorted(providers[svc]):
+                h = [e["t"] for e in evs if e["t"] >= first_adv[(n, svc)] and pids[n] in e["peers"]]
+                per_l.append(f"{group_of.get(n, '?')}:{mmss(h[0] - first_adv[(n, svc)]) if h else '-'}")
+            if len(multi) <= 12:
+                rows.append([svc, lg, mmss(t_all)] + per_l)
     if rows:
-        print(table(rows, ["service"] + [f"provider{i + 1}" for i in range(max(len(r) - 1 for r in rows))]))
+        print(table(rows, ["service", "looker", "all found"] +
+                    [f"provider{i + 1}" for i in range(max(len(r) - 3 for r in rows))]))
     for g, xs in sorted(agg.items()):
         f = [x for x in xs if x != float("inf")]
         print(f"   {g}: found {len(f)}/{len(xs)}, median {mmss(pct(f, 50))}, p90 {mmss(pct(f, 90))}")
@@ -232,6 +255,26 @@ for svc in popular:
     print(table(rows, ["window", "lookups", "mean/lookup", "max/lookup", "advertising", "cum.distinct"]))
     never_seen = sorted(providers[svc] - seen, key=lambda n: int(n[1:]) if n[1:].isdigit() else 0)
     print(f"   never returned: {len(never_seen)} {' '.join(never_seen[:20])}")
+    # Mutual discovery: providers that also look the service up; per node, the
+    # distinct other providers its own lookups have returned so far.
+    mutual = {e["node"] for e in by_svc[svc]} & providers[svc]
+    if len(mutual) > 1:
+        others = len(providers[svc]) - 1
+        print(f"   mutual discovery, {len(mutual)} providers that also look it up: "
+              f"other providers returned so far / {others}")
+        seen_by = {n: set() for n in mutual}
+        xs, k, rows = by_svc[svc], 0, []
+        for w1 in range(W, int(end) + W + 1, W):
+            while k < len(xs) and xs[k]["t"] < w1:
+                e = xs[k]
+                k += 1
+                if e["ok"] and e["node"] in seen_by:
+                    seen_by[e["node"]].update(peer_node.get(p, p) for p in e["peers"])
+            cov = [len((sn & providers[svc]) - {n}) / others for n, sn in seen_by.items()]
+            rows.append([mmss(w1), f"{100 * pct(cov, 0):.0f}%", f"{100 * pct(cov, 10):.0f}%",
+                         f"{100 * pct(cov, 50):.0f}%", f"{100 * statistics.mean(cov):.0f}%",
+                         sum(1 for c in cov if c >= 1)])
+        print(table(rows, ["by", "min", "p10", "median", "mean", "nodes at 100%"]))
     print()
 
 # 5. Ghosts: stopped or flapping providers still returned after they stopped.
